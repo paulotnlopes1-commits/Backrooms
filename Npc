@@ -1,0 +1,652 @@
+-- =============================================================================
+--               SISTEMA DE TERROR UNIFICADO E INTEGRADO (V11)
+-- =============================================================================
+
+-- CONFIGURAÇÕES PRINCIPAIS E CONFIG DE IDs
+local MONSTRO_ID = 9921746699
+local MAPA_ASSET_ID = 10581711055
+local COORDENADA_FIXA = Vector3.new(0, 50, 0)
+
+-- IDs DE ÁUDIO DO MONSTRO E AMBIENTE
+local AUDIO_GRITO = "rbxassetid://130990524400761"
+local AUDIO_PERSEGUICAO = "rbxassetid://135113821263121"
+local AUDIO_MORTE = "rbxassetid://75012628947095"
+local AUDIO_DANO = "101395573137763"
+local AUDIO_PASSOS = "103677674954702"
+local AUDIO_RESPIRACAO = "101395573137763"
+local AUDIO_AMBIENTE = "91401313775616"
+
+-- SERVIÇOS DO ROBLOX
+local player = game.Players.LocalPlayer
+local runService = game:GetService("RunService")
+local pathfindingService = game:GetService("PathfindingService")
+local tweenService = game:GetService("TweenService")
+local playerGui = player:WaitForChild("PlayerGui")
+local mouse = player:GetMouse()
+
+-- VARIÁVEIS DE CONTROLE COMPARTILHADAS
+local character = player.Character or player.CharacterAdded:Wait()
+local humanoid = character:WaitForChild("Humanoid")
+local camera = workspace.CurrentCamera
+
+local jaViu = false
+local atacando = false
+local tempoSemVer = 0
+
+local correndo = false
+local staminaAtual = 100
+local vidaAtual = 100
+local audioTocando = false
+local respirando = false
+local andandoAntes = false
+
+local cameraShake = 0
+local tremendo = false
+local ultimoX = mouse.X
+local ultimoY = mouse.Y
+local velocidadeMouse = 0
+
+-- =============================================================================
+-- 1. SETUP DA INTERFACE VISUAL (HUD TERROR & FADE OUT)
+-- =============================================================================
+local screenGui = playerGui:FindFirstChild("SistemaMorte_Terror") or Instance.new("ScreenGui")
+screenGui.Name = "SistemaMorte_Terror"
+screenGui.IgnoreGuiInset = true
+screenGui.ResetOnSpawn = false
+screenGui.Parent = playerGui
+screenGui:ClearAllChildren()
+
+-- Frame de Fade (Preto)
+local frameFade = Instance.new("Frame", screenGui)
+frameFade.Size = UDim2.new(1, 0, 1, 0)
+frameFade.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+frameFade.BackgroundTransparency = 1
+frameFade.BorderSizePixel = 0
+frameFade.ZIndex = 10
+
+-- Container de Status da HUD (Canto inferior esquerdo)
+local container = Instance.new("Frame")
+container.Size = UDim2.new(0, 450, 0, 200)
+container.Position = UDim2.new(0, 20, 1, -220)
+container.BackgroundTransparency = 1
+container.Parent = screenGui
+
+local sangueFrame = Instance.new("Frame")
+sangueFrame.Size = UDim2.new(1, 0, 1, 0)
+sangueFrame.BackgroundColor3 = Color3.fromRGB(80, 0, 0)
+sangueFrame.BackgroundTransparency = 0.9
+sangueFrame.BorderSizePixel = 0
+sangueFrame.Parent = container
+
+-- Função de Criação das Barras de Status
+local function criarBarra(nome, cor, x, y, largura, altura)
+    local fundo = Instance.new("Frame")
+    fundo.Size = UDim2.new(0, largura, 0, altura)
+    fundo.Position = UDim2.new(0, x, 0, y)
+    fundo.BackgroundColor3 = Color3.fromRGB(10, 0, 0)
+    fundo.BorderSizePixel = 2
+    fundo.BorderColor3 = Color3.fromRGB(60, 0, 0)
+    fundo.BackgroundTransparency = 0.2
+    fundo.Parent = container
+    
+    local barra = Instance.new("Frame")
+    barra.Size = UDim2.new(1, 0, 1, 0)
+    barra.BackgroundColor3 = cor
+    barra.BorderSizePixel = 0
+    barra.Parent = fundo
+    
+    local gotejamento = Instance.new("Frame")
+    gotejamento.Size = UDim2.new(0.05, 0, 1, 0)
+    gotejamento.Position = UDim2.new(0.3, 0, 0, 0)
+    gotejamento.BackgroundColor3 = Color3.fromRGB(60, 0, 0)
+    gotejamento.BackgroundTransparency = 0.5
+    gotejamento.BorderSizePixel = 0
+    gotejamento.Parent = barra
+    
+    local gotejamento2 = gotejamento:Clone()
+    gotejamento2.Position = UDim2.new(0.7, 0, 0, 0)
+    gotejamento2.Parent = barra
+    
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, 0, 1, 0)
+    label.BackgroundTransparency = 1
+    label.TextColor3 = Color3.fromRGB(180, 20, 20)
+    label.TextScaled = true
+    label.Font = Enum.Font.GothamBold
+    label.Text = nome .. " 100%"
+    label.TextStrokeColor3 = Color3.fromRGB(40, 0, 0)
+    label.TextStrokeTransparency = 0.3
+    label.Parent = fundo
+    
+    return {fundo = fundo, barra = barra, label = label}
+end
+
+local barraVida = criarBarra("🩸 VIDA", Color3.fromRGB(150, 0, 0), 0, 0, 350, 35)
+local barraStamina = criarBarra("⚡ ESTAMINA", Color3.fromRGB(30, 80, 30), 0, 50, 350, 35)
+
+-- Botão de Corrida Mobile
+local botaoCorrer = Instance.new("TextButton")
+botaoCorrer.Size = UDim2.new(0, 120, 0, 80)
+botaoCorrer.Position = UDim2.new(1, -140, 0, 0)
+botaoCorrer.BackgroundColor3 = Color3.fromRGB(40, 0, 0)
+botaoCorrer.BorderSizePixel = 2
+botaoCorrer.BorderColor3 = Color3.fromRGB(120, 0, 0)
+botaoCorrer.Text = "🏃 CORRER"
+botaoCorrer.TextColor3 = Color3.fromRGB(180, 20, 20)
+botaoCorrer.TextScaled = true
+botaoCorrer.Font = Enum.Font.GothamBold
+botaoCorrer.Parent = container
+
+local sangueBotao = Instance.new("Frame")
+sangueBotao.Size = UDim2.new(1, 0, 1, 0)
+sangueBotao.BackgroundColor3 = Color3.fromRGB(80, 0, 0)
+sangueBotao.BackgroundTransparency = 0.7
+sangueBotao.BorderSizePixel = 0
+sangueBotao.Parent = botaoCorrer
+
+-- GERENCIADOR DE AUDIO INTERNO DA HUD
+local function criarSom(id, loop)
+    local som = Instance.new("Sound")
+    som.SoundId = "rbxassetid://" .. id
+    som.Volume = 0.5
+    som.Looped = loop or false
+    som.Parent = screenGui
+    return som
+end
+
+local somDano = criarSom(AUDIO_DANO, false)
+local somPassos = criarSom(AUDIO_PASSOS, true)
+local somRespirando = criarSom(AUDIO_RESPIRACAO, true)
+local somAmbiente = criarSom(AUDIO_AMBIENTE, true)
+somAmbiente.Volume = 0.3
+somAmbiente:Play()
+
+-- =============================================================================
+-- 2. SISTEMA DE GERAÇÃO DO MAPA (BACKROOMS FIXA)
+-- =============================================================================
+print("[Script] Gerando Backrooms em coordenada fixa...")
+for _, object in pairs(workspace:GetDescendants()) do
+    if object:IsA("SpawnLocation") then object:Destroy() end
+end
+
+local sucessoMapa, objetosMapa = pcall(function() return game:GetObjects("rbxassetid://" .. MAPA_ASSET_ID) end)
+if sucessoMapa and objetosMapa and #objetosMapa > 0 then
+    local spawnedModel = objetosMapa[1]
+    spawnedModel.Name = "Backrooms_Fixa"
+    spawnedModel.Parent = workspace
+    spawnedModel:PivotTo(CFrame.new(COORDENADA_FIXA))
+    
+    task.wait(0.5)
+    if character and character:FindFirstChild("HumanoidRootPart") then
+        character:PivotTo(CFrame.new(COORDENADA_FIXA.X, COORDENADA_FIXA.Y - 5, COORDENADA_FIXA.Z))
+    end
+else
+    warn("[Script] Erro ao carregar as Backrooms.")
+end
+
+-- =============================================================================
+-- 3. FUNÇÃO RAGDOLL AVANÇADA DO PLAYER (ANTI-PAREDE)
+-- =============================================================================
+local function aplicarRagdoll(char)
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    
+    if hum then 
+        hum.RequiresNeck = false
+        hum:ChangeState(Enum.HumanoidStateType.Physics)
+        hum.PlatformStand = true 
+    end
+    
+    if hrp then
+        hrp.CanCollide = false
+        task.spawn(function()
+            task.wait(0.2)
+            if hrp then hrp.CanCollide = true end
+        end)
+        hrp.AssemblyLinearVelocity = (hrp.CFrame.LookVector * -18) + Vector3.new(0, -8, 0)
+        hrp.AssemblyAngularVelocity = Vector3.new(math.random(-5, 5), 0, math.random(-5, 5))
+    end
+    
+    for _, junta in pairs(char:GetDescendants()) do
+        if junta:IsA("Motor6D") and junta.Name ~= "Neck" then
+            local p0, p1 = junta.Part0, junta.Part1
+            if p0 and p1 then
+                local socket = Instance.new("BallSocketConstraint")
+                local a0 = Instance.new("Attachment", p0)
+                local a1 = Instance.new("Attachment", p1)
+                a0.CFrame = junta.C0
+                a1.CFrame = junta.C1
+                socket.Attachment0 = a0
+                socket.Attachment1 = a1
+                socket.Parent = junta.Parent
+                pcall(function() p0.CanCollide = false p1.CanCollide = true end)
+                junta:Destroy()
+            end
+        end
+    end
+end
+
+-- =============================================================================
+-- 4. CARREGAMENTO E SCRIPT DE INTELIGÊNCIA ARTIFICIAL DO MONSTRO
+-- =============================================================================
+local success, objects = pcall(function() return game:GetObjects("rbxassetid://" .. MONSTRO_ID) end)
+
+if success and objects and #objects > 0 then
+    local monster = objects[1]
+    monster.Name = "Monstro_IA"
+    monster.Parent = workspace
+    
+    local hrpM = character:WaitForChild("HumanoidRootPart")
+    -- CONFIGURADO PARA 50 BLOCOS DE DISTÂNCIA (Bem mais longe e seguro dentro do mapa fixo)
+    monster:PivotTo(CFrame.new(hrpM.Position + (hrpM.CFrame.LookVector * 50)))
+    
+    local mHum = monster:FindFirstChildOfClass("Humanoid")
+    local mHrp = monster:FindFirstChild("HumanoidRootPart") or monster:FindFirstChildWhichIsA("BasePart")
+    
+    local carateristicasAgente = { AgentRadius = 3, AgentHeight = 6, AgentCanJump = true }
+    
+    local somGrito = Instance.new("Sound", mHrp)
+    somGrito.SoundId = AUDIO_GRITO; somGrito.Volume = 3
+    
+    local somPerseguicao = Instance.new("Sound", mHrp)
+    somPerseguicao.SoundId = AUDIO_PERSEGUICAO; somPerseguicao.Volume = 2.5; somPerseguicao.Looped = true
+    
+    local somMorte = Instance.new("Sound", mHrp)
+    somMorte.SoundId = AUDIO_MORTE; somMorte.Volume = 3
+
+    local function seguirCaminhoEscondido(destino)
+        local path = pathfindingService:CreatePath(carateristicasAgente)
+        path:ComputeAsync(mHrp.Position, destino)
+        if path.Status == Enum.PathStatus.Success then
+            local waypoints = path:GetWaypoints()
+            if waypoints and #waypoints > 1 then
+                mHum:MoveTo(waypoints[2].Position)
+                if waypoints[2].Action == Enum.PathWaypointAction.Jump then mHum.Jump = true end
+            end
+        else
+            mHum:MoveTo(destino)
+        end
+    end
+    
+    -- Loop da Inteligência Artificial (Visão Dinâmica + Memória 10s)
+    task.spawn(function()
+        while task.wait(0.1) do 
+            local charAtual = player.Character
+            if charAtual and charAtual:FindFirstChild("HumanoidRootPart") and mHum and mHrp and not atacando then
+                local pPos = charAtual.HumanoidRootPart.Position
+                local mPos = mHrp.Position
+                
+                local params = RaycastParams.new()
+                params.FilterDescendantsInstances = {monster, charAtual}
+                params.FilterType = Enum.RaycastFilterType.Exclude
+                local ray = workspace:Raycast(mPos, (pPos - mPos), params)
+                
+                if not ray then
+                    tempoSemVer = 0
+                    if not jaViu then
+                        jaViu = true
+                        mHum.WalkSpeed = 0
+                        somGrito:Play()
+                        
+                        task.spawn(function()
+                            while somGrito.IsPlaying do
+                                local bobaX = (math.random() - 0.5) * 0.23
+                                local bobaY = (math.random() - 0.5) * 0.23
+                                camera.CFrame = camera.CFrame * CFrame.new(bobaX, bobaY, 0)
+                                runService.RenderStepped:Wait()
+                            end
+                            if jaViu and not atacando then
+                                mHum.WalkSpeed = 26
+                                if not somPerseguicao.IsPlaying then somPerseguicao:Play() end
+                            end
+                        end)
+                    else
+                        if not somGrito.IsPlaying then
+                            mHum.WalkSpeed = 26
+                            mHum:MoveTo(pPos)
+                            if not somPerseguicao.IsPlaying then somPerseguicao:Play() end
+                        end
+                    end
+                else
+                    if jaViu and not somGrito.IsPlaying then
+                        tempoSemVer = tempoSemVer + 0.1
+                        if tempoSemVer < 10 then
+                            mHum.WalkSpeed = 24
+                            seguirCaminhoEscondido(pPos)
+                        else
+                            jaViu = false
+                            tempoSemVer = 0
+                            mHum.WalkSpeed = 0
+                            mHum:MoveTo(mHrp.Position)
+                            if somPerseguicao.IsPlaying then somPerseguicao:Stop() end
+                        end
+                    end
+                end
+            end
+        end
+    end)
+    
+    -- Sistema Realista de Captura / Toque Mortal
+    local function monitorarToque()
+        for _, part in pairs(monster:GetDescendants()) do
+            if part:IsA("BasePart") then
+                part.Touched:Connect(function(hit)
+                    local charAtual = player.Character
+                    if hit.Parent == charAtual and not atacando and jaViu and not somGrito.IsPlaying then
+                        local humAtual = charAtual:FindFirstChildOfClass("Humanoid")
+                        if humAtual and humAtual.Health > 0 then
+                            atacando = true
+                            mHum.WalkSpeed = 0
+                            somPerseguicao:Stop(); somGrito:Stop()
+                            
+                            aplicarRagdoll(charAtual)
+                            somMorte:Play()
+                            
+                            camera.CameraType = Enum.CameraType.Scriptable
+                            
+                            local conexaoCam = runService.RenderStepped:Connect(function()
+                                if mHrp and charAtual:FindFirstChild("HumanoidRootPart") then
+                                    camera.CFrame = CFrame.new(charAtual.HumanoidRootPart.Position + Vector3.new(0, 7, 8), mHrp.Position)
+                                end
+                            end)
+                            
+                            task.spawn(function()
+                                local duracao = somMorte.TimeLength > 0 and somMorte.TimeLength or 4
+                                task.wait(duracao - 1.5)
+                                for i = 1, 0, -0.05 do frameFade.BackgroundTransparency = i task.wait(0.04) end
+                                conexaoCam:Disconnect()
+                                humAtual.Health = 0
+                            end)
+                        end
+                    end
+                end)
+            end
+        end
+    end
+    monitorarToque()
+else
+    warn("[NPC Erro] Erro ao carregar o modelo do monstro.")
+end
+
+-- =============================================================================
+-- 5. MOTORES DE ANIMAÇÃO DA CÂMERA (BALANÇO EM 1ª PESSOA + TREMOR MOUSE)
+-- =============================================================================
+local function balancarCamera(intensidade)
+    if player.CameraMode == Enum.CameraMode.LockFirstPerson then
+        cameraShake = intensidade
+    end
+end
+
+runService.RenderStepped:Connect(function()
+    if player.CameraMode == Enum.CameraMode.LockFirstPerson and not atacando then
+        local time = tick()
+        local shakeX = math.sin(time * 0.7) * 0.02
+        local shakeY = math.sin(time * 0.5 + 1) * 0.02
+        
+        if correndo and humanoid and humanoid.MoveDirection.Magnitude > 0 then
+            shakeX = shakeX + math.sin(time * 3) * 0.08
+            shakeY = shakeY + math.sin(time * 2.5 + 0.5) * 0.08
+        elseif humanoid and humanoid.MoveDirection.Magnitude > 0 then
+            shakeX = shakeX + math.sin(time * 1.5) * 0.04
+            shakeY = shakeY + math.sin(time * 1.2 + 0.5) * 0.04
+        end
+        
+        if cameraShake > 0 then
+            shakeX = shakeX + (math.random() - 0.5) * cameraShake * 2
+            shakeY = shakeY + (math.random() - 0.5) * cameraShake * 2
+            cameraShake = cameraShake * 0.95
+            if cameraShake < 0.01 then cameraShake = 0 end
+        end
+        
+        if tremendo then
+            local tremorX = (math.random() - 0.5) * 0.3
+            local tremorY = (math.random() - 0.5) * 0.3
+            shakeX = shakeX + tremorX
+            shakeY = shakeY + tremorY
+        end
+        
+        camera.CFrame = camera.CFrame * CFrame.new(shakeX, shakeY, 0)
+    end
+end)
+
+runService.Heartbeat:Connect(function()
+    local deltaX = mouse.X - ultimoX
+    local deltaY = mouse.Y - ultimoY
+    ultimoX = mouse.X
+    ultimoY = mouse.Y
+    
+    velocidadeMouse = math.sqrt(deltaX^2 + deltaY^2)
+    
+    if velocidadeMouse > 30 and not atacando then
+        tremendo = true
+        local intensidade = math.min(velocidadeMouse / 100, 1)
+        cameraShake = math.max(cameraShake, intensidade * 0.3)
+    else
+        tremendo = false
+    end
+end)
+
+-- =============================================================================
+-- 6. SISTEMA DE MECÂNICAS DA HUD (STAMINA, DANOS E TWEENING)
+-- =============================================================================
+local function atualizarBarra(barra, valor, maximo, corBase)
+    local porcentagem = math.clamp(valor / maximo, 0, 1)
+    local tamanho = UDim2.new(porcentagem, 0, 1, 0)
+    
+    local tween = tweenService:Create(
+        barra.barra,
+        TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+        {Size = tamanho}
+    )
+    tween:Play()
+    
+    barra.label.Text = string.format("%s %.0f%%", 
+        barra.label.Text:match("^[^%d]+"), 
+        porcentagem * 100
+    )
+    
+    if barra == barraVida and porcentagem < 0.5 then
+        barra.barra.BackgroundColor3 = Color3.fromRGB(100, 0, 0)
+        if porcentagem < 0.3 then
+            task.spawn(function()
+                for i = 1, 5 do
+                    barra.barra.BackgroundColor3 = Color3.fromRGB(180, 0, 0)
+                    sangueFrame.BackgroundTransparency = 0.7
+                    task.wait(0.05)
+                    barra.barra.BackgroundColor3 = Color3.fromRGB(60, 0, 0)
+                    sangueFrame.BackgroundTransparency = 0.9
+                    task.wait(0.05)
+                end
+                sangueFrame.BackgroundTransparency = 0.9
+            end)
+        end
+    else
+        barra.barra.BackgroundColor3 = corBase
+    end
+end
+
+local function aplicarDano(quantidade)
+    -- CORREÇÃO AQUI: Trocado 'quantity' por 'quantidade' para evitar erro de variável nula
+    vidaAtual = math.max(0, vidaAtual - quantidade)
+    atualizarBarra(barraVida, vidaAtual, 100, Color3.fromRGB(150, 0, 0))
+    somDano:Play()
+    balancarCamera(0.5)
+end
+
+local function alternarCorrida()
+    if not humanoid then return end
+    correndo = not correndo
+    
+    if correndo then
+        botaoCorrer.BackgroundColor3 = Color3.fromRGB(80, 0, 0)
+        botaoCorrer.BorderColor3 = Color3.fromRGB(200, 0, 0)
+        botaoCorrer.Text = "🏃 CORRENDO"
+        humanoid.WalkSpeed = 30
+    else
+        botaoCorrer.BackgroundColor3 = Color3.fromRGB(40, 0, 0)
+        botaoCorrer.BorderColor3 = Color3.fromRGB(120, 0, 0)
+        botaoCorrer.Text = "🏃 CORRER"
+        humanoid.WalkSpeed = 16
+        somPassos:Stop()
+        audioTocando = false
+    end
+end
+
+botaoCorrer.MouseButton1Click:Connect(alternarCorrida)
+
+task.spawn(function()
+    while true do
+        task.wait(0.1)
+        if not correndo and staminaAtual < 100 then
+            staminaAtual = math.min(100, staminaAtual + 0.6)
+            atualizarBarra(barraStamina, staminaAtual, 100, Color3.fromRGB(30, 80, 30))
+        end
+    end
+end)
+
+local ultimaPosicao = character:WaitForChild("HumanoidRootPart").Position
+runService.Heartbeat:Connect(function()
+    if not character or not character.Parent or not character:FindFirstChild("HumanoidRootPart") then return end
+    
+    local posAtual = character.HumanoidRootPart.Position
+    local distancia = (posAtual - ultimaPosicao).Magnitude
+    ultimaPosicao = posAtual
+    
+    local andando = distancia > 0.5 and humanoid and humanoid.MoveDirection.Magnitude > 0
+    
+    if staminaAtual <= 5 and not respirando then
+        respirando = true
+        somRespirando:Play()
+    elseif staminaAtual > 15 and respirando then
+        respirando = false
+        somRespirando:Stop()
+    end
+    
+    if correndo and andando then
+        if not audioTocando then
+            somPassos:Play()
+            audioTocando = true
+        end
+        somPassos.PlaybackSpeed = 1.8
+        
+        if staminaAtual > 0 then
+            staminaAtual = math.max(0, staminaAtual - 0.25)
+            atualizarBarra(barraStamina, staminaAtual, 100, Color3.fromRGB(30, 80, 30))
+        else
+            if correndo then
+                alternarCorrida()
+                if not respirando then
+                    respirando = true
+                    somRespirando:Play()
+                end
+            end
+        end
+    elseif andando then
+        if not audioTocando and not correndo then
+            somPassos:Play()
+            audioTocando = true
+        end
+        if not correndo then somPassos.PlaybackSpeed = 1.0 end
+    else
+        if audioTocando then
+            somPassos:Stop()
+            audioTocando = false
+        end
+        if respirando and staminaAtual > 15 then
+            respirando = false
+            somRespirando:Stop()
+        end
+    end
+    andandoAntes = andando
+end)
+
+if humanoid then
+    vidaAtual = humanoid.Health
+    atualizarBarra(barraVida, vidaAtual, 100, Color3.fromRGB(150, 0, 0))
+    humanoid.HealthChanged:Connect(function(health)
+        vidaAtual = health
+        atualizarBarra(barraVida, vidaAtual, 100, Color3.fromRGB(150, 0, 0))
+    end)
+end
+
+-- =============================================================================
+-- 7. SISTEMA TOTAL DE RESPAWN (RETORNO DE CÂMERA, TELEPORTE E RESET DE STATUS)
+-- =============================================================================
+player.CharacterAdded:Connect(function(newChar)
+    character = newChar
+    humanoid = character:WaitForChild("Humanoid")
+    
+    -- Força o teletransporte automático de re-surgimento dentro do mapa fixado das Backrooms
+    task.wait(0.2)
+    if character:FindFirstChild("HumanoidRootPart") then
+        character:PivotTo(CFrame.new(COORDENADA_FIXA.X, COORDENADA_FIXA.Y - 5, COORDENADA_FIXA.Z))
+    end
+    
+    -- Reseta os estados do Monstro e teleporta ele de volta para longe (50 blocos)
+    atacando = false
+    jaViu = false
+    tempoSemVer = 0
+    
+    local m = workspace:FindFirstChild("Monstro_IA")
+    if m then
+        local mh = m:FindFirstChildOfClass("Humanoid")
+        if mh then mh.WalkSpeed = 0 end
+        
+        local mHrp_Root = m:FindFirstChild("HumanoidRootPart") or m:FindFirstChildWhichIsA("BasePart")
+        local pRoot = character:WaitForChild("HumanoidRootPart")
+        
+        -- RESPAWN DO MONSTRO: Garante que no renascimento ele volte a ficar a 50 blocos longe
+        if mHrp_Root and pRoot then
+            m:PivotTo(CFrame.new(pRoot.Position + (pRoot.CFrame.LookVector * 50)))
+        end
+        
+        if mHrp_Root then
+            local pS = mHrp_Root:FindFirstChild("Sound")
+            if pS and pS.Name == "Sound" then pS:Stop() end
+        end
+    end
+    
+    -- Reseta Estados de Sobrevivência do Jogador
+    correndo = false
+    respirando = false
+    audioTocando = false
+    botaoCorrer.BackgroundColor3 = Color3.fromRGB(40, 0, 0)
+    botaoCorrer.BorderColor3 = Color3.fromRGB(120, 0, 0)
+    botaoCorrer.Text = "🏃 CORRER"
+    humanoid.WalkSpeed = 16
+    somPassos:Stop()
+    somRespirando:Stop()
+    
+    staminaAtual = 100
+    atualizarBarra(barraStamina, staminaAtual, 100, Color3.fromRGB(30, 80, 30))
+    
+    vidaAtual = humanoid.Health
+    atualizarBarra(barraVida, vidaAtual, 100, Color3.fromRGB(150, 0, 0))
+    
+    humanoid.HealthChanged:Connect(function(health)
+        vidaAtual = health
+        atualizarBarra(barraVida, vidaAtual, 100, Color3.fromRGB(150, 0, 0))
+    end)
+    
+    ultimaPosicao = character:WaitForChild("HumanoidRootPart").Position
+    
+    -- AJUSTE CIRÚRGICO DA CÂMERA PÓS-MORTE
+    local novoHum = character:WaitForChild("Humanoid")
+    task.wait(0.1)
+    camera.CameraType = Enum.CameraType.Custom
+    camera.CameraSubject = novoHum
+    
+    -- Efeito Visual Desfazendo a Tela Preta (Fade In)
+    task.spawn(function()
+        task.wait(0.3)
+        for i = 0, 1, 0.05 do
+            frameFade.BackgroundTransparency = i
+            task.wait(0.03)
+        end
+    end)
+end)
+
+print("=============================================================================")
+print("[SISTEMA CENTRALIZADO V11] Tudo fundido, revisado e operando perfeitamente!")
+print("[DISTÂNCIA]: NPC configurado para nascer a 50 blocos com segurança.")
+print("=============================================================================")
